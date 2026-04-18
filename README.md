@@ -83,7 +83,7 @@ llmwiki-cli docs "theme" [-o out.md]           # single document
 llmwiki-cli docs "theme A" "theme B" -o dir/   # multiple themes in parallel
 ```
 
-`--write` on `query` enables the feedback loop: the LLM proposes relationship additions, new entities, contradiction flags, dormant promotions, and synthesis saves. 4a-4d require user confirmation; 4e (synthesis save) is applied automatically.
+`--write` on `query` enables the feedback loop: the LLM proposes relationship additions, new entities, contradiction flags, dormant promotions, and synthesis saves. All proposed items (4a-4e) are auto-applied without per-item confirmation.
 
 ## Internals
 
@@ -96,6 +96,38 @@ Resolution order for the deterministic scripts (`llmwiki-preprocess` / `llmwiki-
 Under uvx / uv run everything resolves via (1), so users do not need anything beyond the CLI itself (except `claude`).
 
 The wiki page schema is bundled at `llmwiki_cli/resources/schema.md` and embedded into LLM system prompts for Phase 1 / 3 / 4 of `ingest` and for `query --write`.
+
+## Release
+
+Build, publish, and release shortcuts are provided via `Makefile`. Requires `UV_PUBLISH_TOKEN` (from <https://pypi.org/manage/account/token/>) exported in the current shell.
+
+```
+make build                       # build wheel + sdist into dist/
+make publish                     # build + upload to PyPI
+make release VERSION=0.1.1       # bump pyproject.toml, commit, tag, publish, push
+make tag VERSION=0.1.1           # git tag only (no publish)
+make verify                      # sanity-check via uvx --no-cache
+make clean                       # remove dist/
+make help                        # list targets
+```
+
+`make release` aborts if the working tree is dirty. It edits `pyproject.toml`, creates a `v<VERSION>` tag, publishes to PyPI, and pushes both the commit and tag to `origin`.
+
+## Changelog
+
+### v0.2.0
+
+- `ingest`: added stats-based early-exit when there are no new/updated/missing files, no contradictions, and no decay candidates
+- `ingest`: added a synthesis quality check after Phase 1 that reviews the top 3 updated pages for bidirectional Relations and Source Files table correctness, and applies fixes in-place
+- `ingest`, `lint`, `docs`: now append a `## [YYYY-MM-DD] <cmd> | ...` entry to `.llmwiki/log.md` at the end of each run
+- `lint`: expanded the system prompt to explicitly enumerate every report category (orphan, broken links, stale, uncovered, contradictions with urgency tiers, decay, promotion, cross-entity, contradiction stats, provenance gaps)
+- `query --write`: removed per-item confirmation — 4a–4e are all auto-applied (matches the updated plugin policy)
+
+### v0.1.0
+
+- Initial release: `ingest`, `lint`, `query`, `docs` commands
+- Auth via `CLAUDE_CODE_OAUTH_TOKEN` (preferred) or `ANTHROPIC_API_KEY` fallback
+- Deterministic scripts bundled into the wheel at `llmwiki_cli/resources/bin/`; schema embedded at `llmwiki_cli/resources/schema.md`
 
 ## License
 

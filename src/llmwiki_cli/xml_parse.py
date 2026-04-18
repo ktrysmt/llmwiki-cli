@@ -52,6 +52,14 @@ def parse_stats(xml_path: Path) -> dict[str, int]:
     return {k: int(v) for k, v in stats_el.attrib.items() if v.isdigit()}
 
 
+def parse_contradiction_total(xml_path: Path) -> int:
+    root = ET.parse(xml_path).getroot()
+    contr_el = root.find("lint/contradictions")
+    if contr_el is None:
+        return 0
+    return int(contr_el.get("total", "0"))
+
+
 def parse_contradictions(xml_path: Path) -> list[Contradiction]:
     root = ET.parse(xml_path).getroot()
     contr_el = root.find("lint/contradictions")

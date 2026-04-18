@@ -1,16 +1,47 @@
 [project]
 name = "llmwiki-cli"
-version = "0.1.0"
-description = "Standalone CLI for llmwiki (entity-based knowledge wiki)"
+version = "0.2.0"
+description = "Standalone CLI for llmwiki — entity-based knowledge wiki compiled from any directory of text files."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "ktrysmt" }]
+keywords = [
+  "wiki",
+  "knowledge-base",
+  "entity-extraction",
+  "contradiction-management",
+  "llm",
+  "claude",
+  "claude-code",
+  "documentation",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Documentation",
+  "Topic :: Software Development :: Documentation",
+  "Topic :: Text Processing :: Markup",
+  "Typing :: Typed",
+]
 dependencies = [
   "typer>=0.15.0",
   "rich>=13.9.0",
   "claude-agent-sdk>=0.1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ktrysmt/llmwiki-cli"
+Repository = "https://github.com/ktrysmt/llmwiki-cli"
+Issues = "https://github.com/ktrysmt/llmwiki-cli/issues"
+"Related project" = "https://github.com/ktrysmt/llmwiki"
 
 [project.scripts]
 llmwiki-cli = "llmwiki_cli.main:app"

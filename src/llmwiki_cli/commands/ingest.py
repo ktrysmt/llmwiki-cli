@@ -9,6 +9,7 @@ items to the LLM for application.
 from __future__ import annotations
 
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from rich.console import Console
@@ -86,6 +87,19 @@ Report counts of fixes applied by category.
 """
 
 
+SYSTEM_PROMPT_QUALITY_CHECK = SYSTEM_PROMPT_BASE + """\
+Task: Synthesis quality check. For each page listed below, verify:
+
+- Overview is self-contained and accurate.
+- `## Relations` is set bidirectionally against the `related` frontmatter.
+- The `## Source Files` table matches the `sources[]` frontmatter.
+
+If a page has fixable issues (missing reverse relation, mismatched source
+table), apply the fix directly. If a page looks fine, do nothing. Report
+the count of pages checked and the count of pages fixed.
+"""
+
+
 SYSTEM_PROMPT_PHASE4 = SYSTEM_PROMPT_BASE + """\
 Task: Phase 4 (apply user-approved changes). The CLI already collected
 user approvals. Apply ONLY the changes in the user prompt below. For each:
@@ -119,14 +133,34 @@ def run_ingest(project_root: Path, path_arg: str | None) -> int:
     ) as tmp:
         xml_path = Path(tmp.name)
 
+    counts = {"processed": 0, "auto_fixed": 0, "user_fixed": 0, "demoted": 0}
+
     try:
         console.print("[dim]Phase 0: preprocess...[/dim]")
         scripts.run("llmwiki-makeindex", "--llmwiki-dir", str(wiki_dir))
         _run_preprocess(input_dir, wiki_dir, xml_path)
 
         files_to_ingest = xml_parse.parse_files_to_ingest(xml_path)
+        stats = xml_parse.parse_stats(xml_path)
+        contradiction_total = xml_parse.parse_contradiction_total(xml_path)
+        decay_xml = _run_decay(wiki_dir)
+        decay_candidates = xml_parse.parse_decay_candidates(decay_xml)
+
+        if (
+            not files_to_ingest
+            and stats.get("missing_sources", 0) == 0
+            and contradiction_total == 0
+            and not decay_candidates
+        ):
+            console.print("[green]no updates needed.[/green]")
+            config.save_input_dir(project_root, input_dir)
+            _append_log(wiki_dir, counts)
+            return 0
+
         if files_to_ingest:
+            counts["processed"] = len(files_to_ingest)
             _phase1_ingest(project_root, schema, files_to_ingest, xml_path)
+            _phase1_quality_check(project_root, schema, files_to_ingest)
         else:
             console.print("[green]Phase 1: no new/updated files.[/green]")
 
@@ -137,28 +171,46 @@ def run_ingest(project_root: Path, path_arg: str | None) -> int:
         contradictions = xml_parse.parse_contradictions(xml_path)
         decay_candidates = xml_parse.parse_decay_candidates(decay_xml)
 
+        before_total = len(contradictions)
         if contradictions or decay_candidates:
             _phase3_autofix(project_root, schema, xml_path, decay_xml)
-            # Re-scan after Phase 3; auto-resolved items are gone from the lint output.
             _run_preprocess(input_dir, wiki_dir, xml_path)
             decay_xml = _run_decay(wiki_dir)
             contradictions = xml_parse.parse_contradictions(xml_path)
             decay_candidates = xml_parse.parse_decay_candidates(decay_xml)
+            counts["auto_fixed"] = max(0, before_total - len(contradictions))
 
         approvals = _phase4_collect_approvals(contradictions, decay_candidates)
         if approvals:
             _phase4_apply(project_root, schema, approvals, xml_path)
+            counts["user_fixed"] = sum(1 for a in approvals if a["kind"] == "contradiction")
+            counts["demoted"] = sum(1 for a in approvals if a["kind"] == "decay")
         else:
             console.print("[green]Phase 4: nothing requires approval.[/green]")
 
         console.print("[dim]Phase 5: reindex + persist config...[/dim]")
         scripts.run("llmwiki-makeindex", "--llmwiki-dir", str(wiki_dir))
         config.save_input_dir(project_root, input_dir)
+        _append_log(wiki_dir, counts)
 
     finally:
         xml_path.unlink(missing_ok=True)
 
     return 0
+
+
+def _append_log(wiki_dir: Path, counts: dict[str, int]) -> None:
+    log_path = wiki_dir / "log.md"
+    today = date.today().isoformat()
+    line = (
+        f"## [{today}] ingest | "
+        f"processed {counts['processed']}, "
+        f"auto-fixed {counts['auto_fixed']}, "
+        f"user-fixed {counts['user_fixed']}, "
+        f"demoted {counts['demoted']}\n"
+    )
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(line)
 
 
 def _run_preprocess(input_dir: Path, wiki_dir: Path, xml_path: Path) -> None:
@@ -215,6 +267,35 @@ def _phase1_ingest(
             permission_mode="acceptEdits",
         )
         console.print(result.text)
+
+
+def _phase1_quality_check(
+    project_root: Path,
+    schema: str,
+    files: list[xml_parse.FileToIngest],
+) -> None:
+    targets = files[:3]
+    if not targets:
+        return
+    console.print(
+        f"[dim]Phase 1 quality check: reviewing {len(targets)} page(s)...[/dim]"
+    )
+    system_prompt = SYSTEM_PROMPT_QUALITY_CHECK.format(schema=schema)
+    file_list = "\n".join(f"- [{f.kind}] {f.path}" for f in targets)
+    prompt = (
+        "Review the wiki pages ingested from these source files. Locate each "
+        "page under `.llmwiki/entities/<category>/<entity-id>.md` by reading "
+        "the sources[] frontmatter and apply fixes where needed.\n\n"
+        f"<sources>\n{file_list}\n</sources>\n"
+    )
+    result = runner.run(
+        prompt=prompt,
+        system_prompt=system_prompt,
+        cwd=project_root,
+        allowed_tools=["Read", "Write", "Edit"],
+        permission_mode="acceptEdits",
+    )
+    console.print(result.text)
 
 
 def _phase3_autofix(

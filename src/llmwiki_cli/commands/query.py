@@ -5,8 +5,8 @@ Two-pass when `--write` is set:
   Pass 1 (read-only): LLM answers the question and emits structured
   feedback proposals (4a-4e) as JSON.
 
-  Pass 2 (writes): CLI auto-applies 4e (synthesis save), prompts the user
-  per-item for 4a-4d, then the LLM applies approved items.
+  Pass 2 (writes): CLI auto-applies every proposal (4a-4e) without
+  per-item approval; the LLM handles the actual writes.
 
 Without `--write`, only Pass 1 runs and the wiki is untouched.
 """
@@ -18,7 +18,6 @@ import re
 from pathlib import Path
 
 from rich.console import Console
-from rich.prompt import Confirm
 
 from llmwiki_cli import auth, runner
 
@@ -118,22 +117,23 @@ def run_query(project_root: Path, question: str, write_feedback: bool = False) -
     if not write_feedback:
         return 0
 
-    approved = _collect_feedback_approvals(proposals)
-    if not approved:
-        console.print("[dim]No feedback approved.[/dim]")
+    if not proposals:
+        console.print("[dim]No feedback proposed.[/dim]")
         return 0
+
+    _log_proposals(proposals)
 
     runner.run(
         prompt=(
-            "Approved feedback items:\n"
-            f"```json\n{json.dumps(approved, ensure_ascii=False, indent=2)}\n```\n"
+            "Feedback items to apply (all auto-approved):\n"
+            f"```json\n{json.dumps(proposals, ensure_ascii=False, indent=2)}\n```\n"
         ),
         system_prompt=QUERY_APPLY_PROMPT,
         cwd=project_root,
         allowed_tools=["Read", "Write", "Edit"],
         permission_mode="acceptEdits",
     )
-    console.print(f"[green]Applied {len(approved)} feedback item(s).[/green]")
+    console.print(f"[green]Applied {len(proposals)} feedback item(s).[/green]")
     return 0
 
 
@@ -156,30 +156,18 @@ def _split_answer_and_proposals(text: str) -> tuple[str, list[dict]]:
         return answer, []
 
 
-def _collect_feedback_approvals(proposals: list[dict]) -> list[dict]:
-    if not proposals:
-        return []
-
-    approved: list[dict] = []
+def _log_proposals(proposals: list[dict]) -> None:
+    labels = {
+        "4a": "Add relationship",
+        "4b": "Create new entity",
+        "4c": "Flag contradiction",
+        "4d": "Promote dormant",
+        "4e": "Save synthesis",
+    }
     for p in proposals:
         kind = p.get("type", "")
-        if kind == "4e":
-            approved.append(p)
-            console.print(
-                f"[dim]auto-save synthesis:[/dim] {p.get('theme', '?')}"
-            )
-            continue
-        label = {
-            "4a": "Add relationship",
-            "4b": "Create new entity",
-            "4c": "Flag contradiction",
-            "4d": "Promote dormant",
-        }.get(kind, f"Unknown ({kind})")
-        summary = p.get("description") or json.dumps(
+        label = labels.get(kind, f"Unknown ({kind})")
+        summary = p.get("description") or p.get("theme") or json.dumps(
             {k: v for k, v in p.items() if k != "type"}, ensure_ascii=False
         )
-        console.print(f"\n[yellow]{label}:[/yellow] {summary}")
-        if Confirm.ask("  Apply?", default=False):
-            approved.append(p)
-
-    return approved
+        console.print(f"[dim]auto-apply {label}:[/dim] {summary}")

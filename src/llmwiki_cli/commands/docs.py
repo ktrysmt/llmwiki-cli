@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import date
 from pathlib import Path
 
 from rich.console import Console
@@ -64,6 +65,7 @@ def _generate_single(project_root: Path, theme: str, output: Path | None) -> int
         console.print(f"[green]wrote:[/green] {output}")
     else:
         console.print(result.text)
+    _append_log(project_root / ".llmwiki", [(theme, _count_entity_refs(result.text))])
     return 0
 
 
@@ -98,14 +100,38 @@ def _generate_parallel(project_root: Path, themes: list[str], output: Path | Non
         return paired
 
     paired = asyncio.run(_gather())
+    entries: list[tuple[str, int]] = []
     for theme, result in paired:
         filename = _kebab_case(theme) + ".md"
         path = output / filename
         path.write_text(result.text, encoding="utf-8")
         console.print(f"[green]wrote:[/green] {path}")
+        entries.append((theme, _count_entity_refs(result.text)))
+
+    if entries:
+        _append_log(project_root / ".llmwiki", entries)
 
     failures = len(themes) - len(paired)
     return 0 if failures == 0 else 1
+
+
+_ENTITY_REF_RE = re.compile(r"\[\[([^\]]+)\]\]")
+
+
+def _count_entity_refs(text: str) -> int:
+    return len(set(_ENTITY_REF_RE.findall(text)))
+
+
+def _append_log(wiki_dir: Path, entries: list[tuple[str, int]]) -> None:
+    if not wiki_dir.is_dir():
+        return
+    today = date.today().isoformat()
+    lines = [
+        f"## [{today}] docs | {theme} ({count} entities)\n"
+        for theme, count in entries
+    ]
+    with (wiki_dir / "log.md").open("a", encoding="utf-8") as f:
+        f.writelines(lines)
 
 
 def _kebab_case(s: str) -> str:
